@@ -65,6 +65,9 @@ def launch(
 
     cdef cydriver.CUfunction func_handle = <cydriver.CUfunction>as_cu(kernel._h_kernel)
 
+    if conf.shmem_size:
+        kernel._ensure_dynamic_shmem(conf.shmem_size)
+
     drv_cfg = conf._to_native_launch_config()
     drv_cfg.hStream = as_cu(s._h_stream)
     if conf.is_cooperative:

@@ -57,6 +57,11 @@ cdef class LaunchConfig:
     shmem_size : int, optional
         Dynamic shared-memory size per thread block in bytes.
         (Default to size 0)
+
+        A size above the kernel's default ceiling, which is the device's
+        standard per-block limit less the kernel's static shared memory, is
+        opted in to at launch. A size the device cannot provide at all raises
+        :class:`ValueError`.
     is_cooperative : bool, optional
         Whether this config can be used to launch a cooperative kernel.
     programmatic_stream_serialization : bool, optional
