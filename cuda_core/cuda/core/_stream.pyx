@@ -100,11 +100,34 @@ cdef class Stream:
     object, or created directly through using an existing handle
     using Stream.from_handle().
     """
-    def __init__(self, *args, **kwargs) -> None:
-        raise RuntimeError(
-            "Stream objects cannot be instantiated directly. "
-            "Please use Device APIs (create_stream) or other Stream APIs (from_handle)."
-        )
+    def __init__(self, obj=None) -> None:
+        """Adopt a foreign stream object.
+
+        Parameters
+        ----------
+        obj : IsStreamType
+            An object implementing ``__cuda_stream__``, such as a stream from
+            another CUDA library. The handle is borrowed: ``obj`` is kept alive
+            for as long as this stream is, and is responsible for keeping the
+            stream and its context alive.
+
+        A new stream comes from :meth:`Device.create_stream`, and a raw handle
+        from :meth:`from_handle`; neither is expressible here, so calling this
+        with no argument is an error.
+        """
+        if obj is None:
+            raise RuntimeError(
+                "Stream objects cannot be instantiated directly. "
+                "Please use Device APIs (create_stream) or other Stream APIs (from_handle)."
+            )
+        cdef cydriver.CUstream borrowed = _handle_from_stream_protocol(obj)
+        # The C++ handle holds the reference to obj, so the borrowed stream
+        # cannot outlive the object that owns it.
+        self._h_stream = create_stream_handle_with_owner(borrowed, obj)
+        self._h_context = get_stream_context(self._h_stream)
+        self._device_id = -1  # lazy init'd (invalid sentinel)
+        self._nonblocking = -1  # lazy init'd
+        self._priority = INT32_MIN  # lazy init'd
 
     @staticmethod
     cdef Stream _from_handle(type cls, StreamHandle h_stream):

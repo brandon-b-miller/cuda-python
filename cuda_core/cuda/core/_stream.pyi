@@ -56,7 +56,21 @@ class Stream:
     object, or created directly through using an existing handle
     using Stream.from_handle().
     """
-    def __init__(self, *args, **kwargs) -> None: ...
+    def __init__(self, obj=None) -> None:
+        """Adopt a foreign stream object.
+
+        Parameters
+        ----------
+        obj : IsStreamType
+            An object implementing ``__cuda_stream__``, such as a stream from
+            another CUDA library. The handle is borrowed: ``obj`` is kept alive
+            for as long as this stream is, and is responsible for keeping the
+            stream and its context alive.
+
+        A new stream comes from :meth:`Device.create_stream`, and a raw handle
+        from :meth:`from_handle`; neither is expressible here, so calling this
+        with no argument is an error.
+        """
     @classmethod
     def _legacy_default(cls) -> Stream:
         """Return the legacy default stream (supports subclassing)."""

@@ -601,3 +601,37 @@ def test_created_stream_keeps_its_own_context():
     finally:
         dev0.set_current()
         stream.close()
+
+
+@pytest.mark.agent_authored(model="claude-opus-5")
+def test_stream_adopts_foreign_stream_object(init_cuda):
+    """Stream(obj) adopts an object implementing __cuda_stream__.
+
+    This is the conversion the stream-protocol deprecation warning names, so it
+    has to exist for that warning to have a destination.
+    """
+    dev = init_cuda
+    owned = dev.create_stream()
+
+    class Foreign:
+        def __cuda_stream__(self):
+            return (0, int(owned.handle))
+
+    adopted = Stream(Foreign())
+    assert int(adopted.handle) == int(owned.handle)
+    # Usable as a stream, not just constructible.
+    adopted.sync()
+    adopted.close()
+    owned.close()
+
+
+@pytest.mark.agent_authored(model="claude-opus-5")
+def test_stream_without_argument_still_rejected(init_cuda):
+    with pytest.raises(RuntimeError, match="cannot be instantiated directly"):
+        Stream()
+
+
+@pytest.mark.agent_authored(model="claude-opus-5")
+def test_stream_rejects_non_protocol_object(init_cuda):
+    with pytest.raises(TypeError, match="__cuda_stream__"):
+        Stream(object())
