@@ -470,7 +470,76 @@ cdef class Kernel:
         ker._h_kernel = h_kernel
         ker._attributes = None
         ker._occupancy = None
+        ker._shmem_device_id = -1
+        ker._shmem_granted = -1
         return ker
+
+    cdef int _ensure_dynamic_shmem(self, unsigned int shmem_size) except -1:
+        """Raise this kernel's dynamic shared memory ceiling to at least ``shmem_size``.
+
+        Every function starts with a ceiling of the device's standard per-block
+        limit minus the kernel's static shared memory, so a launch asking for
+        more than that is rejected with ``CUDA_ERROR_INVALID_VALUE`` until the
+        larger limit is explicitly opted in to. Doing that here means a launch
+        that the device can satisfy is not refused for a reason the caller
+        cannot see from the error.
+        """
+        cdef cydriver.CUdevice dev
+        cdef int granted, static_smem, max_optin, budget
+        cdef int size = <int>shmem_size
+
+        with nogil:
+            HANDLE_RETURN(cydriver.cuCtxGetDevice(&dev))
+        if <int>dev == self._shmem_device_id and size <= self._shmem_granted:
+            return 0
+
+        with nogil:
+            HANDLE_RETURN(cydriver.cuKernelGetAttribute(
+                &granted,
+                cydriver.CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES,
+                as_cu(self._h_kernel),
+                dev,
+            ))
+        if size > granted:
+            # The device opt-in limit covers static plus dynamic shared memory,
+            # so the kernel's static usage comes out of the same budget.
+            with nogil:
+                HANDLE_RETURN(cydriver.cuKernelGetAttribute(
+                    &static_smem,
+                    cydriver.CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES,
+                    as_cu(self._h_kernel),
+                    dev,
+                ))
+                HANDLE_RETURN(cydriver.cuDeviceGetAttribute(
+                    &max_optin,
+                    cydriver.CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN,
+                    dev,
+                ))
+            budget = max_optin - static_smem
+            if size > budget:
+                raise ValueError(
+                    f"shmem_size={shmem_size} exceeds what device {<int>dev} can give this "
+                    f"kernel: the device allows {max_optin} bytes of shared memory per block "
+                    f"and the kernel already uses {static_smem} bytes statically, leaving "
+                    f"{budget} bytes for dynamic shared memory"
+                )
+            with nogil:
+                HANDLE_RETURN(cydriver.cuKernelSetAttribute(
+                    cydriver.CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES,
+                    size,
+                    as_cu(self._h_kernel),
+                    dev,
+                ))
+            granted = size
+            if self._attributes is not None:
+                # Keep the public attribute view consistent with what we just set.
+                (<KernelAttributes>self._attributes)._cache[
+                    (<int>dev, <int>cydriver.CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES)
+                ] = granted
+
+        self._shmem_device_id = <int>dev
+        self._shmem_granted = granted
+        return 0
 
     @property
     @cython.critical_section

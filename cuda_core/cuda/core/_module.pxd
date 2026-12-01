@@ -19,12 +19,19 @@ cdef class Kernel:
         KernelAttributes _attributes  # lazy
         KernelOccupancy _occupancy  # lazy
         object _keepalive
+        # Dynamic shared memory already opted in to, and the device it applies
+        # to. -1 means nothing has been queried yet. Caching both keeps a
+        # repeated launch on one device down to two integer comparisons.
+        int _shmem_device_id
+        int _shmem_granted
         object __weakref__
 
     @staticmethod
     cdef Kernel _from_handle(KernelHandle h_kernel)
 
     cdef tuple _get_arguments_info(self, bint param_info=*)
+
+    cdef int _ensure_dynamic_shmem(self, unsigned int shmem_size) except -1
 
 
 cdef class ObjectCode:

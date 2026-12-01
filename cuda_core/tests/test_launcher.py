@@ -1157,3 +1157,80 @@ def test_launch_buffer_subclasses_preserve_kernel_arguments(init_cuda, allocatio
             if buffer is not None:
                 cleanup.callback(buffer.close)
             stream.sync()
+
+
+@pytest.fixture(scope="module")
+def big_shmem_module():
+    arch = "".join(f"{i}" for i in Device().compute_capability)
+    code = (
+        'extern "C" __global__ void use_shmem(char *out, int n) {\n'
+        "    extern __shared__ char buf[];\n"
+        "    buf[threadIdx.x] = (char)n;\n"
+        "    __syncthreads();\n"
+        "    out[threadIdx.x] = buf[threadIdx.x];\n"
+        "}\n"
+    )
+    program = Program(code, code_type="c++", options=ProgramOptions(arch=f"sm_{arch}"))
+    yield program.compile("cubin")
+    program.close()
+
+
+def _optin_limit(dev):
+    return dev.properties.max_shared_memory_per_block_optin
+
+
+@pytest.mark.agent_authored(model="claude-opus-5")
+def test_launch_opts_in_to_large_dynamic_shmem(init_cuda, big_shmem_module):
+    """A launch above the default ceiling but within the device's opt-in limit succeeds.
+
+    Every function's default dynamic ceiling is the standard per-block limit
+    (48 KiB), so without the opt-in this launch fails with INVALID_VALUE.
+    """
+    dev = init_cuda
+    ker = big_shmem_module.get_kernel("use_shmem")
+    default_ceiling = ker.attributes.max_dynamic_shared_size_bytes
+    size = default_ceiling + 1024
+    if size > _optin_limit(dev):
+        pytest.skip("device has no shared memory above the default ceiling")
+
+    stream = dev.create_stream()
+    mr = DeviceMemoryResource(dev)
+    out = mr.allocate(32, stream=stream)
+    launch(stream, LaunchConfig(grid=1, block=32, shmem_size=size), ker, out, 7)
+    stream.sync()
+    assert ker.attributes.max_dynamic_shared_size_bytes >= size
+    out.close(stream)
+    stream.close()
+
+
+@pytest.mark.agent_authored(model="claude-opus-5")
+def test_launch_rejects_dynamic_shmem_above_device_limit(init_cuda, big_shmem_module):
+    """Past the device's limit the launch names the budget instead of failing opaquely."""
+    dev = init_cuda
+    ker = big_shmem_module.get_kernel("use_shmem")
+    stream = dev.create_stream()
+    too_big = _optin_limit(dev) + 1024
+    with pytest.raises(ValueError, match="exceeds what device"):
+        launch(stream, LaunchConfig(grid=1, block=32, shmem_size=too_big), ker, 0, 1)
+    stream.close()
+
+
+@pytest.mark.agent_authored(model="claude-opus-5")
+def test_launch_dynamic_shmem_opt_in_survives_a_smaller_launch(init_cuda, big_shmem_module):
+    """The cached ceiling must not make a later, larger launch skip the opt-in."""
+    dev = init_cuda
+    ker = big_shmem_module.get_kernel("use_shmem")
+    default_ceiling = ker.attributes.max_dynamic_shared_size_bytes
+    big = default_ceiling + 1024
+    if big > _optin_limit(dev):
+        pytest.skip("device has no shared memory above the default ceiling")
+
+    stream = dev.create_stream()
+    mr = DeviceMemoryResource(dev)
+    out = mr.allocate(32, stream=stream)
+    # Small first, so the cache holds a ceiling below what the next launch wants.
+    launch(stream, LaunchConfig(grid=1, block=32, shmem_size=1024), ker, out, 1)
+    launch(stream, LaunchConfig(grid=1, block=32, shmem_size=big), ker, out, 2)
+    stream.sync()
+    out.close(stream)
+    stream.close()
