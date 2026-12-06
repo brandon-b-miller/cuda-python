@@ -26,6 +26,10 @@ cdef class Stream:
 
 cpdef Stream default_stream()
 cpdef Stream Stream_accept(arg, bint allow_stream_protocol=*)
+# The device the stream's work runs on, without building a Device. Launch-time
+# checks need the device the kernel will actually run on, and asking the
+# current context instead is wrong whenever the two differ.
+cdef int Stream_device_id(Stream self) except -1
 cdef inline int Stream_check_open(Stream self) except -1:
     if not self._h_stream:
         raise RuntimeError("Stream has been closed")

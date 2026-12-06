@@ -1234,3 +1234,43 @@ def test_launch_dynamic_shmem_opt_in_survives_a_smaller_launch(init_cuda, big_sh
     stream.sync()
     out.close(stream)
     stream.close()
+
+
+@pytest.mark.agent_authored(model="claude-opus-5")
+def test_launch_dynamic_shmem_follows_the_streams_device():
+    """The ceiling is raised on the device the stream runs on, not the current one."""
+    if len(Device.get_all_devices()) < 2:
+        pytest.skip("Test requires at least 2 GPUs")
+
+    target, other = Device(1), Device(0)
+    target.set_current()
+    arch = "".join(f"{i}" for i in target.compute_capability)
+    program = Program(
+        'extern "C" __global__ void use_shmem(char *out) {\n'
+        "    extern __shared__ char buf[];\n"
+        "    buf[threadIdx.x] = 1;\n"
+        "    out[threadIdx.x] = buf[threadIdx.x];\n"
+        "}\n",
+        code_type="c++",
+        options=ProgramOptions(arch=f"sm_{arch}"),
+    )
+    mod = program.compile("cubin")
+    ker = mod.get_kernel("use_shmem")
+    stream = target.create_stream()
+    mr = DeviceMemoryResource(target)
+    out = mr.allocate(32, stream=stream)
+
+    big = min(64 * 1024, target.properties.max_shared_memory_per_block_optin)
+    if big <= target.properties.max_shared_memory_per_block:
+        pytest.skip("device has no shared memory above the default ceiling")
+
+    # Make a different device current. Reading the ceiling from the current
+    # context would raise it on the wrong device and the launch would fail
+    # with CUDA_ERROR_INVALID_VALUE.
+    other.set_current()
+    launch(stream, LaunchConfig(grid=1, block=32, shmem_size=big), ker, out)
+    stream.sync()
+
+    out.close(stream)
+    stream.close()
+    program.close()

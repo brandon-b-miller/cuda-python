@@ -474,7 +474,7 @@ cdef class Kernel:
         ker._shmem_granted = -1
         return ker
 
-    cdef int _ensure_dynamic_shmem(self, unsigned int shmem_size) except -1:
+    cdef int _ensure_dynamic_shmem(self, unsigned int shmem_size, int device_id) except -1:
         """Raise this kernel's dynamic shared memory ceiling to at least ``shmem_size``.
 
         Every function starts with a ceiling of the device's standard per-block
@@ -484,16 +484,15 @@ cdef class Kernel:
         that the device can satisfy is not refused for a reason the caller
         cannot see from the error.
         """
-        cdef cydriver.CUdevice dev
+        # The caller supplies the device the kernel will run on, taken from
+        # the stream. Asking the current context instead would set the
+        # attribute on the wrong device whenever the two differ, and cache
+        # that answer.
+        cdef cydriver.CUdevice dev = <cydriver.CUdevice>device_id
         cdef int granted, static_smem, max_optin, budget
         cdef int size = <int>shmem_size
 
-        # Not under `nogil`: this reads thread-local state inside the driver
-        # and cannot block, so releasing and reacquiring the GIL costs several
-        # times what the call does. Everything below, which only runs the
-        # first time a kernel meets a device, keeps its `nogil`.
-        HANDLE_RETURN(cydriver.cuCtxGetDevice(&dev))
-        if <int>dev == self._shmem_device_id and size <= self._shmem_granted:
+        if device_id == self._shmem_device_id and size <= self._shmem_granted:
             return 0
 
         with nogil:

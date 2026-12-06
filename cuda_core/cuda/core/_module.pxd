@@ -31,7 +31,7 @@ cdef class Kernel:
 
     cdef tuple _get_arguments_info(self, bint param_info=*)
 
-    cdef int _ensure_dynamic_shmem(self, unsigned int shmem_size) except -1
+    cdef int _ensure_dynamic_shmem(self, unsigned int shmem_size, int device_id) except -1
 
 
 cdef class ObjectCode:

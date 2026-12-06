@@ -560,6 +560,33 @@ cdef inline int Stream_get_ctx_device(Stream self, ContextHandle* h_context, int
     return 0
 
 
+cdef int Stream_device_id(Stream self) except -1:
+    """The device this stream's work runs on, cheaply enough to ask per launch.
+
+    Stream_get_ctx_device resolves the context as well and takes the GIL
+    round trip to do it, which costs more than everything the launch path
+    does with the answer. Neither of the two common cases needs that:
+
+      - a created stream knows its device after the first resolution, so the
+        answer is a field read;
+      - a default stream has no context of its own and follows whichever is
+        current, so the current device is the right answer by definition, and
+        cuCtxGetDevice reads thread-local state that cannot block.
+    """
+    cdef ContextHandle h_context
+    cdef int device_id
+    cdef cydriver.CUdevice dev
+
+    Stream_check_open(self)
+    if Stream_is_default_token(self):
+        HANDLE_RETURN(cydriver.cuCtxGetDevice(&dev))
+        return <int>dev
+    if self._device_id >= 0:
+        return self._device_id
+    Stream_get_ctx_device(self, &h_context, &device_id)
+    return device_id
+
+
 cdef cydriver.CUstream _handle_from_stream_protocol(obj) except*:
     if isinstance(obj, Stream):
         Stream_check_open(<Stream>obj)

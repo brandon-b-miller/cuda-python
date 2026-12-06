@@ -11,7 +11,7 @@ from cuda.core._launch_config cimport LaunchConfig
 from cuda.core._kernel_arg_handler cimport ParamHolder
 from cuda.core._module cimport Kernel
 from cuda.core._rt cimport as_cu, launch_host_function, OpaqueHandle
-from cuda.core._stream cimport Stream_accept, Stream
+from cuda.core._stream cimport Stream_accept, Stream, Stream_device_id
 from cuda.core._utils.cuda_utils cimport (
     check_or_create_options,
     HANDLE_RETURN,
@@ -66,7 +66,7 @@ def launch(
     cdef cydriver.CUfunction func_handle = <cydriver.CUfunction>as_cu(kernel._h_kernel)
 
     if conf.shmem_size:
-        kernel._ensure_dynamic_shmem(conf.shmem_size)
+        kernel._ensure_dynamic_shmem(conf.shmem_size, Stream_device_id(s))
 
     drv_cfg = conf._to_native_launch_config()
     drv_cfg.hStream = as_cu(s._h_stream)
