@@ -488,8 +488,11 @@ cdef class Kernel:
         cdef int granted, static_smem, max_optin, budget
         cdef int size = <int>shmem_size
 
-        with nogil:
-            HANDLE_RETURN(cydriver.cuCtxGetDevice(&dev))
+        # Not under `nogil`: this reads thread-local state inside the driver
+        # and cannot block, so releasing and reacquiring the GIL costs several
+        # times what the call does. Everything below, which only runs the
+        # first time a kernel meets a device, keeps its `nogil`.
+        HANDLE_RETURN(cydriver.cuCtxGetDevice(&dev))
         if <int>dev == self._shmem_device_id and size <= self._shmem_granted:
             return 0
 
